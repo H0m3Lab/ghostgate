@@ -278,3 +278,7 @@ Windows 11 VM, real gateway container, gateway stopped for about 60 s, `device-s
 
 Also PASS: repair while the gateway was already off; a saved hardware address that is empty, zero or damaged is not used and `-Status` says what to
 do; `-Off` leaves nothing behind; `device-test.ps1` (before, on, off) and `device-edge-test.ps1 -Phase one`. Not tested: Wi-Fi, sleep, a replaced network card.
+
+Physical Windows 10 PC (cable, fixed address), same day, 0.5.0 script put over 0.4.0 with `-On`: gateway stopped for 36 s during its update, 14 tries
+got no answer, every try stayed with the gateway, and the router's counting rule for that PC stayed at 0. The leak watch then counted five
+test pings sent past the gateway on purpose, and showed OK again at the next check. Not done on the physical PC: restart, cable out.

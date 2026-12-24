@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## 0.5.0 - 2026-12-24 (experimental)
+
 ### Security
 
 - **Windows computers on the whole-device gateway went past Tor while the gateway was off** (0.4.0 and 0.4.1). About 10 seconds
