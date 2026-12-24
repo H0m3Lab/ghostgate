@@ -70,8 +70,20 @@ class Rule(Files):
 
     def test_rule_below_one_that_takes_the_traffic(self):
         for first in (LAN, f'pass in quick on ixl0 inet from {PC} to any flags S/SA label "x"', 'pass in quick inet all flags S/SA label "x"',
-                      'pass in quick on ixl0 inet from 10.20.30.0/24 to any label "x"', 'pass in quick on ixl0 inet proto tcp from any to any port = https label "x"'):
+                      'pass in quick on ixl0 inet from 10.20.30.0/24 to any label "x"', 'pass in quick on ixl0 inet proto tcp from any to any port = https label "x"',
+                      'pass quick on ixl0 inet from any to any label "x"', 'pass log quick inet from any to any label "x"',
+                      'pass in quick on LANGROUP inet from any to any label "x"', 'pass in quick on ixl0 inet proto { tcp udp } from any to any label "x"',
+                      'pass in quick on ixl0 inet from (ixl0:network:1) to <vpn_sites:4> label "x"', 'pass in quick on ixl0 inet from ! 192.0.2.5 to any label "x"',
+                      'pass in quick on ixl0 inet from any to 8.8.8.8 label "x"', 'pass in quick on ixl0 something new'):
             self.assertEqual(self.code(answer([first, MINE])), "rule_order", first)
+
+    def test_harmless_earlier_rules(self):
+        for first in ('pass out quick on ixl0 inet all label "x"', 'pass in quick on ixl1 inet from any to any label "x"',
+                      'pass in quick on wireguard inet from any to any label "x"', 'pass in on ixl0 inet from any to any label "x"',
+                      f'pass in quick on ixl0 inet from ! {PC} to any label "x"', 'pass in quick on ixl0 inet from any to <HOME_NETS:3> label "x"',
+                      'pass in quick on ixl0 inet proto udp from any to 10.20.30.1 port = domain label "x"',
+                      'pass in log quick on ixl0 inet proto udp from any port = bootpc to 255.255.255.255 port = bootps label "x"'):
+            self.assertEqual(self.r.parse(answer([first, MINE], 3)), (3, 100), first)
 
     def test_order_is_by_number_not_by_text(self):
         rules = [f'block drop in quick on ixl0 inet from 192.0.2.{i} to any label "x"' for i in range(12)]
@@ -84,7 +96,8 @@ class Rule(Files):
             good2 = json.loads(json.dumps(good))
             good2["rules"]["filter rules"][k].update(change)
             self.assertEqual(self.code(json.dumps(good2).encode()), "router_answer", change)
-        for bad in (b"<html>login</html>", b"", b"[]", b"null", b'{"rules": []}', b'{"rules": {"filter rules": {"x": 1}}}', b"\xff"):
+        for bad in (b"<html>login</html>", b"", b"[]", b"null", b'{"rules": []}', b'{"rules": {"filter rules": {"x": 1}}}', b"\xff",
+                    b"[" * 200000):
             self.assertEqual(self.code(bad), "router_answer", bad)
 
     def test_wrong_settings_stop_the_start(self):
@@ -206,6 +219,34 @@ class Meaning(unittest.TestCase):
         o = self.run_steps(self.busy(5, packets=5) + [((9, 7), (90, 9))])
         self.assertEqual((o["events"][0]["packets"], o["since"]), (9, self.T + 300))
 
+    def test_leak_that_goes_on_gets_a_new_number(self):
+        a = self.run_steps(self.busy(3) + [((3, 200), (60, 6))])["events"][0]["id"]
+        b = self.w.step(self.T + 240, (9, 201), (70, 7))["events"]
+        self.assertEqual((len(b), b[0]["packets"]), (1, 9))
+        self.assertGreater(b[0]["id"], a)
+
+    def test_new_record_never_reuses_numbers(self):
+        self.assertGreater(w.Watch().next_id, 1_700_000_000)
+
+    def test_ok_never_reaches_back_over_something(self):
+        o = self.run_steps(self.busy(3) + [((3, 200), (60, 6))])
+        self.assertEqual((o["state"], o["since"]), ("direct", self.T + 180))
+        o = self.w.step(self.T + 240, (3, 201), (70, 7))
+        self.assertEqual((o["state"], o["since"]), ("ok", self.T + 180))
+
+    def test_wrong_rule_breaks_since_also_with_a_higher_counter(self):
+        self.run_steps(self.busy(3) + [("rule_order", (40, 4)), ("router_unreachable", (50, 5))])
+        o = w.Watch(json.loads(json.dumps(self.w.data()))).step(self.T + 600, (0, 9999), (90, 9))
+        self.assertEqual((o["gap"], o["since"], o["events"]), ([self.T + 120, self.T + 600], self.T + 600, []))
+
+    def test_lookups_at_the_gateway_mean_it_is_on(self):
+        o = self.run_steps([((0, 100 + i), (50, 5 + i)) for i in range(20)] + [((4, 200), (50, 30))])
+        self.assertEqual(o["events"][0]["kind"], "leak")
+
+    def test_clock_jump_keeps_events(self):
+        self.run_steps(self.busy(3) + [((3, 200), (60, 6))])
+        self.assertEqual(len(self.w.step(self.T + 900 * 86400, (3, 300), None)["events"]), 1)
+
     def test_failure_is_unknown_and_nothing_is_lost(self):
         o = self.run_steps(self.busy(3) + [("router_unreachable", (40, 4))] * 5)
         self.assertEqual((o["state"], o["code"]), ("unknown", "router_unreachable"))
@@ -216,7 +257,7 @@ class Meaning(unittest.TestCase):
         self.run_steps(self.busy(3) + [((3, 200), (60, 6))])
         o = w.Watch(json.loads(json.dumps(self.w.data()))).step(self.T + 4000, (5, 900), None)
         self.assertEqual([e["packets"] for e in o["events"]], [3, 2])
-        self.assertEqual(o["since"], self.T)
+        self.assertEqual(o["since"], self.T + 4000)
 
     def test_no_lookups_while_in_use(self):
         o = self.run_steps([((0, 100 + i), (10 * i, 0)) for i in range(70)])
@@ -225,7 +266,9 @@ class Meaning(unittest.TestCase):
 
     def test_old_events_go_after_90_days(self):
         self.run_steps(self.busy(3) + [((3, 200), (60, 6))])
-        self.assertEqual(self.w.step(self.T + 91 * 86400, (3, 300), None)["events"], [])
+        for day in range(1, 92):
+            o = self.w.step(self.T + day * 86300, (3, 300 + day), None)
+        self.assertEqual(o["events"], [])
 
     def test_gateway_report(self):
         p = os.path.join(tempfile.mkdtemp(), "s.json")

@@ -346,17 +346,22 @@ changes nothing on the router, and sends no alerts.
 **It can't see:**
 - name lookups sent straight to a DNS server inside your home (they never pass the router);
 - IPv6, a second network card, Wi-Fi with another address, or a phone hotspot;
-- which sites were visited. That is on purpose: only times and a packet count of leaks are kept, for 90 days.
+- a connection that was already open when the router reloads its rules: the router no longer counts it for the new rule;
+- addresses you add to the home alias: keep only home networks in it;
+- which sites were visited. That is on purpose. For 90 days it keeps the times and packet counts of leaks, and per day from when to when
+  the computer used the normal connection.
 
-A leak while the router reloads its rules can be missed. The dashboard then shows the time that was not watched. If you switch
-GhostGate off on the computer, its normal use shows as "Normal connection used", or as a leak in the first 10 minutes.
+A leak while the router reloads its rules can be missed. The dashboard then shows the time that was not watched. OPNsense reloads
+often (a new internet address, any saved rule), so this is normal. If you switch GhostGate off on the computer, its normal use shows as
+"Normal connection used", or as a leak in the first 10 minutes. With several computers on the gateway, "in use" means any of them.
 
 **Set it up** (OPNsense only for now; the router's reader is one class in `watch/watch.py`, others are welcome):
 1. Give the computer a fixed address. Under *Firewall > Aliases*, have an alias with **all** your home networks
    (for example `HOME_NETS` with the three private IPv4 ranges).
 2. Under *Firewall > Rules*, on your home network's interface, copy the rule that allows your computers to the internet. Place the
    copy **directly above** it, with source = the computer's address (one host) and destination = the alias with **invert** on.
-   Leave everything else as it was, and logging off. The computer must not be in an alias that an earlier rule uses.
+   Leave everything else as it was, and logging off. The computer must not be in an alias that an earlier
+   rule uses as its source: the watch can't look into those.
 3. Find its ID: in *Firewall > Diagnostics > Statistics*, tab *rules*, it is the `label` of that rule.
 4. Under *System > Access > Users*, add a user without shell, with only the privilege **Diagnostics: Firewall statistics**, and make
    an API key. That privilege reads counters and rule texts; it can't change anything.

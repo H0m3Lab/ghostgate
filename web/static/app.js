@@ -240,7 +240,11 @@ function drawWatch(w) {
   $("#watchchecks").replaceChildren(...w.checks.map(checkBox));
 }
 $("#watchseen").addEventListener("click", () => busy($("#watchseen"), async () => {
-  try { drawWatch((await api("/api/watch-seen", { id: watchId })).watch); } catch (e) { /* the next refresh shows the real state */ }
+  try {
+    drawWatch((await api("/api/watch-seen", { id: watchId })).watch);
+    msg("#watchmsg", "", true);
+    if ($("#watchseen").hidden) $("#watchhead").focus();      // the button is gone: keep the keyboard's place
+  } catch (e) { if (!(e instanceof AuthError)) msg("#watchmsg", e.message, false); }
 }));
 // Shortly before the sign-in ends for lack of activity: a line with a button. The time comes from the server.
 function drawStay(s) {

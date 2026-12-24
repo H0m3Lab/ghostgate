@@ -781,6 +781,13 @@ class LeakWatch(Base):
         self.assertEqual(self.report(seen=3, events=[self.LEAK])[1], ["ok"])
         self.assertEqual(self.report(seen=3, events=[self.LEAK, {**self.LEAK, "id": 4}])[1], ["fail", "ok"])
 
+    def test_seen_covers_only_what_was_shown(self):
+        o, st = self.report(events=[{**self.LEAK, "id": i} for i in range(1, 9)])
+        self.assertEqual((st, o["unseen"]), (["fail"] * 5 + ["info", "ok"], 5))
+
+    def test_traffic_right_now_is_never_ok(self):
+        self.assertEqual(self.report(seen=3, state="direct", events=[self.LEAK])[1], ["warn"])
+
     def test_leak_is_shown_also_without_current_numbers(self):
         self.assertEqual(self.report(events=[self.LEAK], t=time.time() - 9999)[1], ["fail", "unknown"])
         self.assertEqual(self.report(events=[self.LEAK], state="unknown", code="router_unreachable")[1], ["fail", "unknown"])
@@ -788,7 +795,7 @@ class LeakWatch(Base):
     def test_text_says_only_what_was_measured(self):
         t = self.report()[0]["checks"][0]["text"]
         self.assertIn("through the router since", t)
-        self.assertIn("Not watched", self.report(gap=[1000, 1060])[0]["checks"][0]["text"])
+        self.assertIn("Not watched", self.report(gap=[time.time() - 900, time.time() - 840])[0]["checks"][0]["text"])
 
     def test_text_from_outside_is_never_shown(self):
         o = self.report(state="unknown", code="<b>evil</b>", events=[{**self.LEAK, "kind": "<i>x</i>"}])[0]

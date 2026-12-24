@@ -87,7 +87,7 @@ class OPNsense:
             rules = json.loads(body)["rules"]["filter rules"]
             texts = [(re.sub(r"^@\d+ ", "", k), v) for k, v in
                      sorted(rules.items(), key=lambda kv: int(re.match(r"@(\d+) ", kv[0]).group(1)))]
-        except (ValueError, KeyError, TypeError, AttributeError):
+        except (ValueError, KeyError, TypeError, AttributeError, RecursionError):
             raise Unknown("router_answer")
         mine = [i for i, (t, _) in enumerate(texts) if f'label "{self.rule}"' in t]
         if not mine:
@@ -111,21 +111,39 @@ class OPNsense:
         return packets, evaluations
 
     def takes(self, text, card):
-        """True when an earlier pass rule would take this computer's internet traffic, so ours never counts it. Rules for a
-        router alias (<NAME>) can't be judged from here: the README says to keep the computer out of them."""
-        m = re.match(r"pass in (?:log )?quick (?:on (\S+) )?(?:route-to \([^)]*\) |reply-to \([^)]*\) )?(inet6? )?(?:proto \S+ )?"
-                     r"(?:all|from (\S+)(?: port \S+ \S+)? to (.+))", text)
-        if not m or (m.group(1) not in (None, card)) or (m.group(2) or "").strip() == "inet6" or "ipv6-icmp" in text:
+        """True when an earlier pass rule would take this computer's internet traffic, so ours never counts it. Safety: a rule this
+        can't read counts as one that does ("can't tell"). Only a source alias (<NAME>) is let through, because what is in it
+        can't be seen from here: the README says to keep the computer out of those."""
+        m = re.match(r"pass (?:in )?(?:log )?quick (?:on (\S+) )?(.*)", text)
+        if not m:
+            return False                               # a block rule, outgoing, or not final: ours still gets the traffic
+        on, rest = m.groups()
+        # Another network card. A name without a number is a group that may hold ours, except the router's own VPN groups.
+        if on and on != card and (re.search(r"\d", on) or on in ("openvpn", "wireguard", "ipsec")):
             return False
-        source, target = m.group(3), m.group(4) or "any"
-        if target.startswith(("(self", "<", "255.", "224.", "10.", "192.168.", f"({card}")):
+        if re.search(r"\binet6\b|\bipv6-icmp\b", rest):
             return False
-        if source in (None, "any") or source.startswith(f"({card}:network"):
+        rest = re.sub(r"^(?:route-to|reply-to) \([^)]*\) ", "", rest)
+        m = re.match(r"(?:inet )?(?:proto \S+ )?(?:all\b|from (! )?(\S+)(?: port \S+ \S+)? to (! )?(\S+))", rest)
+        if not m:
             return True
-        try:
-            return self.address in ipaddress.ip_network(source, strict=False)
-        except ValueError:
+        not_source, source, not_target, target = m.groups()
+        if source and source.startswith("<"):
             return False
+        if source and not (source == "any" or source.startswith("(")):
+            try:
+                if (self.address in ipaddress.ip_network(source, strict=False)) == bool(not_source):
+                    return False
+            except ValueError:
+                return True
+        if target and not not_target:
+            if target.startswith(("(", f"<{self.alias}:", f"<{self.alias}>")):
+                return False                           # to the router itself or to the home networks
+            try:
+                return ipaddress.ip_network(target, strict=False).is_global
+            except ValueError:
+                return True
+        return True
 
 
 # --------------------------------------------------------------------------------------------- the gateway's own numbers
@@ -153,17 +171,22 @@ class Watch:
         self.last = d.get("last")                      # last good reading
         self.gap = d.get("gap")                        # [start, end] of the last time that could not be watched
         self.events = [e for e in d.get("events", []) if isinstance(e, dict)]
-        self.next_id = int(d.get("next_id", 1))
+        self.wrong_rule = d.get("wrong_rule") is True  # the rule was missing or wrong since the last good reading
+        # Safety: the dashboard remembers which number was "seen". A new record starts at the clock, never again at 1, or its
+        # first leaks would count as seen.
+        self.next_id = int(d.get("next_id") or time.time())
 
     def data(self):
         return {"format": 1, "prev": self.prev, "since": self.since, "last": self.last, "gap": self.gap, "events": self.events,
-                "next_id": self.next_id}
+                "wrong_rule": self.wrong_rule, "next_id": self.next_id}
 
     def step(self, now, reading, gw):
         """One minute. reading = (packets, evaluations) or an error code. Returns what the dashboard gets."""
         self.see_gateway(now, gw)
-        self.events = [e for e in self.events if e["end"] > now - KEEP]
+        if self.last and now - self.last < 86400:      # after a jump of the clock nothing is thrown away
+            self.events = [e for e in self.events if e["end"] > now - KEEP]
         if isinstance(reading, str):
+            self.wrong_rule |= reading.startswith("rule_")
             return self.report(now, "unknown", reading)
         packets, evaluations = reading
         before = self.last or now
@@ -175,9 +198,14 @@ class Watch:
             new, self.gap, self.since = packets, [self.last, now], now
         else:
             new = packets - self.prev[0]
+            if self.wrong_rule:                        # what is in the counter is real, but not everything was counted
+                self.gap, self.since = [self.last, now], now
+        self.wrong_rule = False
         self.prev, self.last = [packets, evaluations], now
         if new:
             self.add(now, new, gw, before)
+            self.since = now                           # "nothing since" never reaches back over something
+            return self.report(now, "direct", "")
         busy = self.web_seen is not None and now - self.web_seen < 900
         return self.report(now, "ok" if busy else "quiet", "")
 
@@ -195,10 +223,10 @@ class Watch:
         self.gw = gw
 
     def add(self, now, new, gw, before):
-        # Safety: "GhostGate looks off" only when the gateway could be read for the whole time and saw nothing. In every other
-        # case it counts as a leak.
+        # Safety: "GhostGate looks off" only when the gateway could be read for the whole time and saw nothing, not even a name
+        # lookup. In every other case it counts as a leak.
         off = gw is not None and self.gw_since is not None and now - self.gw_since >= IDLE and \
-            (self.web_seen is None or now - self.web_seen >= IDLE)
+            all(t is None or now - t >= IDLE for t in (self.web_seen, self.dns_seen))
         kind = "off" if off else "leak"
         last = self.events[-1] if self.events else None
         same = last and last["kind"] == kind and (
@@ -209,6 +237,8 @@ class Watch:
                 last["packets"] = 0
             self.events.append(last)
             self.next_id += 1
+        elif not off:                                  # a leak that goes on after "Seen" shows again
+            last["id"], self.next_id = self.next_id, self.next_id + 1
         last["end"] = now
         if not off:                                    # for normal use without GhostGate no amounts are kept
             last["packets"] += new
@@ -217,7 +247,7 @@ class Watch:
         dns_quiet = bool(self.gw_since and now - self.gw_since > 3600 and self.web_seen and now - self.web_seen < 600 and
                          (self.dns_seen is None or now - self.dns_seen > 3600))
         return {"t": now, "state": state, "code": code, "since": self.since, "last": self.last, "gap": self.gap,
-                "dns_quiet": dns_quiet, "events": self.events[-20:]}
+                "dns_quiet": dns_quiet, "events": self.events[-50:]}
 
 
 # --------------------------------------------------------------------------------------------- run
@@ -262,7 +292,11 @@ def main():
             said = code
         now = int(time.time())
         status = w.step(now, reading, gateway_counts(now))
-        write(DATA_F, w.data(), 0o600)                 # first the record, then the display
+        try:
+            write(DATA_F, w.data(), 0o600)             # first the record, then the display
+        except OSError as x:
+            print(f"GhostGate watch: can't save the record ({x.strerror})", flush=True)
+            status.update(state="unknown", code="disk")
         write(STATUS_F, status, 0o644)
         time.sleep(max(5, INTERVAL - (time.monotonic() - started)))
 

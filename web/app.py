@@ -1084,7 +1084,8 @@ WATCH_WHY = {
     "rule_missing": "The counting rule is not on the router.",
     "rule_twice": "The counting rule is on the router twice.",
     "rule_changed": "The counting rule on the router was changed.",
-    "rule_order": "Another router rule takes the traffic before the counting rule.",
+    "rule_order": "Another router rule may take the traffic before the counting rule.",
+    "disk": "The leak watch can't save its record. Is the server's disk full?",
 }
 
 
@@ -1116,29 +1117,34 @@ def watch_status(now=None, seen=None):
         except (ValueError, TypeError):
             seen = 0
     checks = []
-    for e in [e for e in events if e["id"] > seen][-5:]:
+    unseen = sorted((e for e in events if e["id"] > seen), key=lambda e: e["id"])
+    for e in unseen[:5]:                                # "Seen" only covers what was shown; the rest comes after it
         span = f"Between {_when(e['start'])} and {_when(e['end'])}"
         if e["kind"] == "off":
-            checks.append(("warn", "Normal connection used", f"{span} this computer used the internet without the gateway. GhostGate "
-                           "looks switched off there."))
+            checks.append(("warn", "Normal connection used", f"{span} this computer used the internet without the gateway. Either "
+                           "GhostGate was off there, or a program went around it."))
         else:
             checks.append(("fail", "Traffic past Tor", f"{span}, {e['packets']} packets went to the internet past Tor. If you switched "
                            "GhostGate off on that computer at that time, this is expected."))
-    lost = f" Not watched: {_when(gap[0])} to {_when(gap[1])}, because the router started counting again." if gap else ""
+    lost = f" Not watched: {_when(gap[0])} to {_when(gap[1])} (the router reloaded its rules, or the counting rule was wrong)." if gap and now - gap[1] < 7 * 86400 else ""
+    if len(unseen) > 5:
+        checks.append(("info", "More", f"{len(unseen) - 5} later events show after you mark these as seen."))
     if not -5 <= now - t <= WATCH_STALE:
         checks.append(("unknown", "Leak watch", "Can't tell: no current numbers. Is the ghostgate-watch container running?"))
     elif state == "ok" and since:
-        checks.append(("ok", "Leak watch", (f"Nothing else went past Tor through the router since {_when(since)}." if events else
-                                             f"Nothing went past Tor through the router since {_when(since)}.") + lost))
+        checks.append(("ok", "Leak watch", f"Nothing went past Tor through the router since {_when(since)}." + lost))
+    elif state == "direct":
+        checks.append(("warn", "Leak watch", "In the last minute the router saw internet traffic from this computer that did not go "
+                       "through Tor." + lost))
     elif state == "quiet" and since:
-        checks.append(("info", "Leak watch", "The computer is not using the gateway right now, and the router sees no internet "
-                       f"traffic from it. Watching since {_when(since)}." + lost))
+        checks.append(("info", "Leak watch", "No web traffic through the gateway in the last 15 minutes, so this can't prove "
+                       f"anything right now. The router saw nothing past Tor since {_when(since)}." + lost))
     else:
         checks.append(("unknown", "Leak watch", "Can't tell. " + WATCH_WHY.get(code, "The report could not be read.")))
     if dns:
-        checks.append(("warn", "Name lookups", "The computer uses the gateway, but it has not asked it for a name in the last hour. Check "
-                       "its DNS server: GhostGate-Device.ps1 -Status"))
-    new = max([e["id"] for e in events if e["id"] > seen], default=0)
+        checks.append(("warn", "Name lookups", "The gateway is in use, but nobody asked it for a name in the last hour. Check the "
+                       "computer's DNS server: GhostGate-Device.ps1 -Status"))
+    new = max([e["id"] for e in unseen[:5]], default=0)
     return {"checks": [dict(zip(("state", "title", "text"), c)) for c in checks], "unseen": new}
 
 
@@ -2210,7 +2216,7 @@ class Handler(BaseHTTPRequestHandler):
                 n = int(data.get("id"))
             except (ValueError, TypeError):
                 raise GGError("Which event?")
-            if n < 1 or n > (watch_status(seen=0) or {}).get("unseen", 0):
+            if n < 1 or n > (watch_status() or {}).get("unseen", 0):
                 raise GGError("Which event?")
             update_state(watch_seen=n)
             return self.send(200, {"watch": watch_status()})
