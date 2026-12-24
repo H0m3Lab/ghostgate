@@ -1,0 +1,20 @@
+{
+  "name": "GhostGate",
+  "slug": "ghostgate",
+  "tagline": "Tor for your home network: one browser, or a whole computer, with no silent fall-back to the normal connection.",
+  "description": "Runs Tor on your home server and offers it as a SOCKS5 proxy with an HTTPS dashboard. An optional gateway container with its own address sends all internet traffic of chosen computers through Tor or nowhere. Experimental: reduces tracking, does not make you anonymous.",
+  "status": "experimental",
+  "features": [
+    "SOCKS5 proxy for the computers you choose, closed for everyone else",
+    "Optional whole-device gateway: Tor or no internet",
+    "HTTPS dashboard with status, settings, backups and tests",
+    "Windows launcher for a separate Chrome profile",
+    "Exit countries and excluded exits"
+  ],
+  "stack": ["Python", "Bash", "PowerShell", "Tor", "nftables", "Docker"],
+  "repository": "https://github.com/H0m3Lab/ghostgate",
+  "documentation": "https://github.com/H0m3Lab/ghostgate#readme",
+  "changelog": "https://github.com/H0m3Lab/ghostgate/blob/main/CHANGELOG.md",
+  "license": "MIT",
+  "screenshots": []
+}

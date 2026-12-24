@@ -1,0 +1,295 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>GhostGate</title>
+<link rel="icon" href="/static/logo.svg" type="image/svg+xml">
+<link rel="stylesheet" href="/static/style.css">
+</head>
+<body>
+<header class="top"><div class="wrap topin">
+  <div class="brand">
+    <img src="/static/logo.svg" alt="" width="44" height="44">
+    <div>
+      <h1>GhostGate</h1>
+      <p class="tag">Browse privately. Leave less behind.</p>
+    </div>
+  </div>
+  <div class="topright">
+    <div id="overall" class="pill" role="status" hidden>Checking…</div>
+    <button id="signout" class="link" hidden>Sign out</button>
+  </div>
+</div></header>
+
+<!-- SIGN IN / SETUP (shown before anything else) -->
+<section id="view-auth" class="view" hidden>
+  <div class="authcard card">
+    <div id="setup" hidden>
+      <h2>Set an admin passphrase</h2>
+      <p>GhostGate has no passphrase yet. For safety it can only be set on the server, not here. On the server, run:</p>
+      <pre class="code wrapcode">docker exec -it ghostgate-web passphrase</pre>
+      <p class="fine">Use 12 or more characters - a few random words work well. (If you renamed the container, use
+        that name instead of ghostgate-web.) Then reload this page; it will ask you to sign in.</p>
+    </div>
+    <form id="loginform" hidden>
+      <h2>Sign in</h2>
+      <p id="loginnote" class="fine"></p>
+      <input type="text" name="username" value="admin" autocomplete="username" hidden>
+      <label for="pw">Admin passphrase</label>
+      <input id="pw" type="password" autocomplete="current-password" required aria-describedby="loginerr">
+      <div class="actions"><button id="loginbtn" class="primary" type="submit">Sign in</button></div>
+      <p id="loginerr" class="msg bad" role="alert"></p>
+      <details class="fine"><summary>Forgot the passphrase?</summary>
+        Set a new one on the server (this signs out every session):
+        <pre class="code wrapcode">docker exec -it ghostgate-web passphrase</pre></details>
+      <p class="fine disclaimer">GhostGate sends chosen apps through Tor to reduce tracking. It does not make you anonymous.</p>
+    </form>
+  </div>
+</section>
+
+<!-- RECOVERY MODE -->
+<section id="view-recovery" class="view" hidden>
+  <div class="wrap pad">
+    <div class="banner bad" role="alert">
+      <h2 id="rectitle" tabindex="-1">Settings could not be read</h2>
+      <p id="recreason"></p>
+      <p>Tor is still running with its last working configuration. Nothing has been changed. Choose how to continue -
+        nothing happens until you confirm.</p>
+    </div>
+    <div class="card">
+      <h3>1. Keep a copy of the damaged file</h3>
+      <p id="reckept" class="fine"></p>
+      <a id="recdl" class="btnlink" href="/api/recovery/damaged">Download the damaged file</a>
+    </div>
+    <div class="card">
+      <h3>2. Restore settings from</h3>
+      <div id="recopts"></div>
+      <p id="recmsg" class="msg" role="status"></p>
+    </div>
+  </div>
+</section>
+
+<!-- DASHBOARD -->
+<div id="view-app" class="view" hidden>
+<nav class="tabs" aria-label="Sections"><div class="wrap tabsin" role="tablist">
+  <button role="tab" id="t-status" data-tab="status" aria-controls="tab-status">Status</button>
+  <button role="tab" id="t-settings" data-tab="settings" aria-controls="tab-settings">Settings</button>
+  <button role="tab" id="t-tools" data-tab="tools" aria-controls="tab-tools">Tools</button>
+  <button role="tab" id="t-backups" data-tab="backups" aria-controls="tab-backups">Backups</button>
+  <button role="tab" id="t-events" data-tab="events" aria-controls="tab-events">Events</button>
+</div></nav>
+
+<main class="wrap">
+  <div id="stay" class="stay" role="status" hidden><span id="staytext"></span> <button id="stayok">Stay signed in</button></div>
+  <!-- STATUS -->
+  <section id="tab-status" class="tab" role="tabpanel" aria-labelledby="t-status">
+    <p id="summary" class="summary"></p>
+    <div id="onboard" class="card onboard" hidden>
+      <h3>Getting started</h3>
+      <ol>
+        <li>Allow the PC you will browse from: <b>Settings → Who may use the proxy</b>.</li>
+        <li>On that PC, install the GhostGate Chrome launcher: <b>Tools → Start GhostGate Chrome</b>.</li>
+        <li>Run the end-to-end test: <b>Tools → Run end-to-end test</b>.</li>
+      </ol>
+      <button id="onboardok" class="link">Hide this</button>
+    </div>
+    <div class="grid" id="checks"></div>
+    <div id="devicecard" class="card" hidden>
+      <h3>Whole-device gateway</h3>
+      <div class="grid" id="devchecks"></div>
+      <p class="fine" id="devaddr"></p>
+    </div>
+    <div class="card about">
+      <h3>What GhostGate does - and does not do</h3>
+      <ul id="aboutlist"></ul>
+    </div>
+    <details class="card tech">
+      <summary>Technical details</summary>
+      <div class="cards">
+        <div><h3>Tor</h3><dl id="torinfo"></dl></div>
+        <div><h3>Proxy</h3><dl id="proxyinfo"></dl></div>
+        <div><h3>Last end-to-end test</h3><dl id="lasttest"><dt>—</dt><dd>Not run yet (Tools tab)</dd></dl></div>
+      </div>
+    </details>
+    <p class="fine"><span id="updated"></span> GhostGate checks Tor itself every 15 seconds and builds a test circuit
+      every few minutes - no website is contacted for that. It does not record the sites you visit.</p>
+  </section>
+
+  <!-- SETTINGS -->
+  <section id="tab-settings" class="tab" role="tabpanel" aria-labelledby="t-settings">
+    <div id="setwarn" class="banner warn" hidden></div>
+    <div class="card">
+      <h3>Exit country</h3>
+      <p>Where your traffic leaves the Tor network. <b>Any country</b> gives the best privacy. Picking countries
+        means fewer foreign-language pages, but a smaller, more predictable set of exits. If no exit in your chosen
+        countries is reachable, browsing stops rather than using another country. It does not stop CAPTCHAs:
+        sites flag Tor exits everywhere.</p>
+      <label class="radio"><input type="radio" name="exitmode" value="any"> Any country (recommended for privacy)</label>
+      <label class="radio"><input type="radio" name="exitmode" value="pick"> Only these countries <span id="ccount" class="fine"></span></label>
+      <fieldset id="countries" class="countries" hidden><legend class="sr">Exit countries</legend></fieldset>
+    </div>
+    <div class="card">
+      <h3 id="h-exclude">Excluded exits</h3>
+      <p id="d-exclude">Address blocks Tor must never use as your exit, one per line (e.g. 203.0.113.0/24). Use it
+        when one operator carries too much of your traffic. Excluding many exits leaves fewer to choose from; if none
+        is left, browsing stops rather than using an excluded one.</p>
+      <textarea id="exclude" rows="2" spellcheck="false" aria-labelledby="h-exclude" aria-describedby="d-exclude"></textarea>
+      <p class="fine block">Largest exit operators for your exit choice (from Tor's own relay list, no website
+        contacted; share = roughly how often Tor picks them). Changes apply after <b>Save &amp; apply</b>.</p>
+      <div class="actions"><button id="analyse">Show largest exit operators</button>
+        <span id="anmsg" class="msg" role="status"></span></div>
+      <table id="antable" class="list" hidden><thead><tr><th scope="col">Address block</th><th scope="col">Relays</th>
+        <th scope="col">Share</th><th scope="col"><span class="sr">Action</span></th></tr></thead><tbody></tbody></table>
+    </div>
+    <div class="card">
+      <h3 id="h-allowed">Who may use the proxy</h3>
+      <p id="d-allowed">Devices or home networks allowed to send traffic through GhostGate, one per line
+        (e.g. 192.0.2.25/32 for one device, 192.0.2.0/24 for a whole network). Everything else is refused.
+        Private addresses only.</p>
+      <textarea id="allowed" rows="3" spellcheck="false" aria-labelledby="h-allowed" aria-describedby="d-allowed"></textarea>
+    </div>
+    <div class="card">
+      <h3 id="h-mgmt">Who may open this dashboard</h3>
+      <p id="d-mgmt">Keep this to the computer you manage GhostGate from (e.g. 192.0.2.10/32). Other addresses
+        cannot even reach the sign-in page. Your address right now: <code id="yourip"></code></p>
+      <textarea id="mgmt" rows="2" spellcheck="false" aria-labelledby="h-mgmt" aria-describedby="d-mgmt"></textarea>
+    </div>
+    <div class="actions">
+      <button id="save" class="primary">Save &amp; apply</button>
+      <span id="savemsg" class="msg" role="status"></span>
+    </div>
+  </section>
+
+  <!-- TOOLS -->
+  <section id="tab-tools" class="tab" role="tabpanel" aria-labelledby="t-tools">
+    <div class="card launcher">
+      <h3>Start GhostGate Chrome (Windows)</h3>
+      <p>The launcher opens a <b>separate</b> Chrome profile that goes through GhostGate, always with the tested
+        privacy settings. Before it starts, it checks that GhostGate answers and that this profile is not already open
+        without those settings. Your normal Chrome keeps working at the same time. It prevents accidents - it does not
+        stop other apps or other Chrome windows from connecting directly.</p>
+      <ol class="steps">
+        <li><a id="dllauncher" class="btnlink primary" href="/api/launcher" download>Download the launcher</a>
+          <span class="fine">GhostGate-Chrome.ps1 (already set to <code id="gwaddr"></code>)</span></li>
+        <li>In the folder where it was saved, run once in PowerShell:
+          <pre class="code" id="installcmd">powershell -ExecutionPolicy Bypass -File .\GhostGate-Chrome.ps1 -Install</pre>
+          <button id="copyinstall">Copy</button> <span id="copyimsg" class="msg" role="status"></span></li>
+        <li>Start <b>GhostGate Chrome</b> from the Desktop or Start menu. It opens check.torproject.org - that page
+          should say you are using Tor. From Chrome 158 a bar says "unsupported command-line flag:
+          --host-resolver-rules" - that is expected: GhostGate keeps this setting on purpose (it stops DNS leaks).
+          Close the bar with its X.</li>
+        <li>Optional - taskbar: in the Start menu, right-click <b>GhostGate Chrome</b> &rarr; <b>Pin to taskbar</b>
+          (on Windows 11 it may be under <b>More</b> &rarr; <b>Pin to taskbar</b>). The pin then starts the launcher, with the same
+          checks.</li>
+      </ol>
+      <p class="fine">Remove it any time: <code>powershell -ExecutionPolicy Bypass -File "$env:LOCALAPPDATA\GhostGate\GhostGate-Chrome.ps1" -Uninstall</code>.
+        <br>Forget when closed (optional): add <code>-Forget</code> to the install line for a second shortcut whose history, cookies
+        and sign-ins are deleted when you close it. Downloaded files stay, and Windows keeps some traces of its own.<br>
+        If you pinned it, also unpin it from the taskbar (right-click &rarr; Unpin from taskbar).
+        File check (SHA-256): <code id="lsha" class="wrapcode"></code></p>
+      <details>
+        <summary>Advanced: manual shortcut instead of the launcher</summary>
+        <p>A desktop shortcut with this target does the same without the checks. Always start that profile from it -
+          opened any other way, it connects directly and shows your real address.</p>
+        <pre id="chrome" class="code"></pre>
+        <button id="copychrome">Copy</button> <span id="copymsg" class="msg" role="status"></span>
+      </details>
+      <ul class="fine">
+        <li>Chrome through Tor is not Tor Browser: sites can still fingerprint it.</li>
+        <li>Signing in to your own accounts tells those sites who you are.</li>
+      </ul>
+    </div>
+    <div class="card" id="devicetool" hidden>
+      <h3>A whole Windows computer through Tor</h3>
+      <p>For the optional gateway container. The script sends one computer's internet traffic to the gateway; when the gateway
+        or Tor is off, that computer has <b>no internet</b>. Devices on your home network stay reachable directly, not
+        through Tor. Games, video calls, VPNs and ping do not work through Tor.</p>
+      <ol class="steps">
+        <li>On the server, add the computer's address to <code>GG_GW_CLIENTS</code> in <code>.env</code>. Give it a fixed
+          address in your router.</li>
+        <li><a class="btnlink primary" href="/api/device-script" download>Download the script</a>
+          <span class="fine">GhostGate-Device.ps1</span></li>
+        <li>In PowerShell opened with <b>Run as administrator</b>, in the folder where it was saved:
+          <pre class="code">powershell -ExecutionPolicy Bypass -File .\GhostGate-Device.ps1 -On</pre></li>
+      </ol>
+      <p class="fine">Check it any time with <code>-Status</code>. Go back with <code>-Off</code>: it needs no network and puts
+        your own settings back. To keep using names in your home domain, add <code>-HomeDomain example.com</code>.</p>
+    </div>
+    <div class="cards">
+      <div class="card">
+        <h3>End-to-end test</h3>
+        <p>Asks check.torproject.org, through Tor, which address sites see. Runs only when you click. It tests
+          GhostGate's own path; your browser uses different circuits, so its exit address differs.</p>
+        <button id="testexit" class="primary">Run end-to-end test</button>
+        <div id="testres" class="result" role="status"></div>
+      </div>
+      <div class="card">
+        <h3>New circuits</h3>
+        <p>New connections get new paths and usually a new exit. This is <b>not</b> a new identity:
+          cookies, logins and your browser fingerprint stay the same. Open tabs may keep their old circuit.</p>
+        <button id="newnym">Request new circuits</button>
+        <div id="newnymres" class="result" role="status"></div>
+      </div>
+      <div class="card">
+        <h3>Restart Tor</h3>
+        <p>Stops Tor and lets it start again. Browsing through GhostGate pauses for about 20 seconds. It never
+          falls back to your normal connection.</p>
+        <button id="restart" class="danger">Restart Tor…</button>
+        <div id="restartres" class="result" role="status"></div>
+      </div>
+    </div>
+  </section>
+
+  <!-- BACKUPS -->
+  <section id="tab-backups" class="tab" role="tabpanel" aria-labelledby="t-backups">
+    <div class="card">
+      <h3>Schedule</h3>
+      <div class="row">
+        <label>Run <select id="bsched"><option value="off">Off</option><option value="daily">Daily</option>
+          <option value="weekly">Weekly</option></select></label>
+        <label id="bdaylbl">on <select id="bday"><option value="0">Monday</option><option value="1">Tuesday</option>
+          <option value="2">Wednesday</option><option value="3">Thursday</option><option value="4">Friday</option>
+          <option value="5">Saturday</option><option value="6">Sunday</option></select></label>
+        <label>at <input id="btime" type="time"></label>
+        <label>keep <input id="bkeep" type="number" min="3" max="365"> backups</label>
+        <button id="bsave">Save schedule</button>
+      </div>
+      <p class="fine">Saved to <code id="bdir"></code>. <span id="blast"></span> Backups hold GhostGate's settings
+        only - never the passphrase, the certificate, Tor's state or anything about browsing. To use another folder,
+        change <code>GG_BACKUP_DIR</code> in the server's .env.</p>
+    </div>
+    <div class="card">
+      <h3>Backups</h3>
+      <div class="actions"><button id="bnow" class="primary">Back up now</button>
+        <button id="export">Export settings</button>
+        <label class="filebtn">Import settings…<input id="import" class="sr" type="file" accept=".json,application/json"></label>
+        <span id="bmsg" class="msg" role="status"></span></div>
+      <table class="list bk"><thead><tr><th scope="col">Backup</th><th scope="col">Size</th><th scope="col">Check</th><th scope="col"><span class="sr">Actions</span></th></tr></thead>
+        <tbody id="blist"></tbody></table>
+      <p class="fine">Restoring or importing first saves a backup of the current settings, then applies the restored ones live.</p>
+    </div>
+  </section>
+
+  <!-- EVENTS -->
+  <section id="tab-events" class="tab" role="tabpanel" aria-labelledby="t-events">
+    <div class="card">
+      <h3 tabindex="-1">Events</h3>
+      <p class="fine">Starts, stops, setting changes, sign-ins, tests and backups. Never the sites you visit.</p>
+      <table class="list ev"><tbody id="elist"></tbody></table>
+      <button id="evmore" class="link">Show older events</button>
+    </div>
+  </section>
+</main>
+</div>
+
+<dialog id="confirm" aria-labelledby="ctitle">
+  <h3 id="ctitle"></h3>
+  <p id="ctext"></p>
+  <div class="actions"><button id="cno" autofocus>Cancel</button><button id="cyes" class="danger"></button></div>
+</dialog>
+
+<footer><span id="ver"></span> · A H0m3Lab project</footer>
+<script src="/static/app.js"></script>
+</body>
+</html>

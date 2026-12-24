@@ -1,0 +1,20 @@
+# Private, per-installation files: never commit
+.env
+.env.*
+!.env.example
+docker-compose.yml
+*.bak
+*.bak-*
+*.bak.*
+*.orig
+*.local
+data/
+backups/
+config/
+tests/results/*.raw
+*.pem
+*.key
+*.crt
+.release/
+__pycache__/
+*.pyc

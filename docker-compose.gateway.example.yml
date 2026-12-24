@@ -1,0 +1,54 @@
+# GhostGate whole-device gateway (optional, separate from the browser proxy).
+# Copy to docker-compose.gateway.yml, fill in the GG_GW_ values in .env, then:
+#   docker compose -f docker-compose.gateway.yml up -d --build
+# It gets its OWN address on your home network. Never use the server's own address as a computer's gateway: the server
+# may route, this container never does.
+name: ghostgate-gateway
+services:
+  ghostgate-gateway:
+    build: { context: ./gateway }
+    image: ghostgate-gateway:${GG_VERSION:-0.4.1}
+    container_name: ghostgate-gateway
+    restart: unless-stopped
+    environment:
+      GG_GW_CLIENTS: ${GG_GW_CLIENTS}             # which computers may use it, e.g. 192.0.2.20/32
+      GG_GW_MAC: ${GG_GW_MAC:-02:47:47:00:00:01}  # it refuses to start with any other hardware address (= not macvlan)
+    volumes:
+      - ${GG_GW_DATA_DIR}:/var/lib/tor            # its own Tor state; never the browser proxy's folder
+      - gggw:/run/gggw                            # status for the dashboard (RAM only)
+    read_only: true
+    tmpfs:
+      - /run/ggtor:mode=0700
+      - /run/ggseal:mode=0700
+      - /tmp
+    cap_drop: [ALL]
+    # Only until the firewall is loaded; Tor itself runs without any of them
+    cap_add: [NET_ADMIN, SETUID, SETGID, SETPCAP, CHOWN]
+    security_opt: ["no-new-privileges:true"]
+    # Set when the container is created, before its network card exists
+    sysctls:
+      net.ipv4.ip_forward: "0"
+      net.ipv4.conf.all.forwarding: "0"
+      net.ipv4.conf.all.send_redirects: "0"
+      net.ipv4.conf.default.send_redirects: "0"
+      net.ipv6.conf.all.disable_ipv6: "1"
+      net.ipv6.conf.default.disable_ipv6: "1"
+    mem_limit: 512m
+    memswap_limit: 512m
+    pids_limit: 128
+    networks:
+      # A fixed address OUTSIDE your router's automatic (DHCP) range, and a fixed hardware address, so the computers that
+      # use it always find the same gateway
+      lan: { ipv4_address: "${GG_GW_IP}", mac_address: "${GG_GW_MAC:-02:47:47:00:00:01}" }
+    logging: { driver: json-file, options: { max-size: "1m", max-file: "2" } }
+
+volumes:
+  gggw:
+    name: ghostgate-gw-status
+    driver: local
+    driver_opts: { type: tmpfs, device: tmpfs, o: "mode=0755,size=1m" }
+
+networks:
+  lan:                  # a MACVLAN network on your home LAN (never ipvlan: it shares the server's hardware address)
+    name: ${GG_GW_NETWORK:-br0}
+    external: true

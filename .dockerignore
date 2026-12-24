@@ -1,0 +1,17 @@
+# Keep private files and history out of the Tor image build context
+.git
+.env
+.env.*
+docker-compose.yml
+*.bak*
+*.local
+data/
+backups/
+config/
+tests/
+.release/
+update.sh
+rollback.sh
+assets/
+web/
+README.md

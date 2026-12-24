@@ -1,0 +1,95 @@
+# Copy to docker-compose.yml and .env.example to .env, then: ./update.sh   (or: docker compose up -d --build)
+services:
+  ghostgate:            # Tor: SOCKS5 proxy for your LAN
+    build: .
+    image: ghostgate:${GG_VERSION:-0.4.1}
+    container_name: ghostgate
+    restart: unless-stopped
+    environment:
+      GG_ALLOWED_CIDRS: ${GG_ALLOWED_CIDRS}       # used only until the dashboard has saved settings
+      GG_EXIT_COUNTRIES: ${GG_EXIT_COUNTRIES:-}
+      GG_SOCKS_PORT: ${GG_SOCKS_PORT:-9050}
+      GG_BIND_IP: ${GG_BIND_IP}                   # refuses to start on 0.0.0.0
+      GG_CTL_WEB_IP: ${GG_CTL_WEB_IP}
+      GG_TOR_UID: ${GG_TOR_UID}                   # entrypoint refuses to start if the image uid differs
+    ports:
+      # LAN address only - never 0.0.0.0, never forwarded on the router
+      - "${GG_BIND_IP:?set it to the LAN address of this server}:${GG_SOCKS_PORT:-9050}:${GG_SOCKS_PORT:-9050}"
+    volumes:
+      - ${GG_DATA_DIR}:/var/lib/tor
+      - ${GG_CONFIG_DIR}:/config:ro
+      - ggctl:/run/ggctl
+    read_only: true
+    tmpfs:
+      - /run/ghostgate:uid=${GG_TOR_UID},mode=0700
+      - /tmp
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    mem_limit: 512m
+    memswap_limit: 512m
+    pids_limit: 256
+    networks:
+      ghostgate: {}
+      ghostgate-ctl: { ipv4_address: "${GG_CTL_TOR_IP}" }
+    logging: { driver: json-file, options: { max-size: "1m", max-file: "2" } }
+
+  ghostgate-web:        # dashboard (HTTPS) - Tor control via unix socket; SOCKS via ghostgate-ctl
+    build: ./web
+    image: ghostgate-web:${GG_VERSION:-0.4.1}
+    container_name: ghostgate-web
+    restart: unless-stopped
+    depends_on: [ghostgate]
+    group_add: ["${GG_TOR_GID}"]                # read Tor's control cookie / use its sockets
+    environment:
+      TZ: ${TZ:-UTC}
+      GG_BIND_IP: ${GG_BIND_IP}
+      GG_SOCKS_PORT: ${GG_SOCKS_PORT:-9050}
+      GG_WEB_PORT: ${GG_WEB_PORT:-8097}
+      GG_ALLOWED_CIDRS: ${GG_ALLOWED_CIDRS}
+      GG_MGMT_CIDRS: ${GG_MGMT_CIDRS}
+      GG_EXIT_COUNTRIES: ${GG_EXIT_COUNTRIES:-}
+      GG_BACKUP_DIR_DISPLAY: ${GG_BACKUP_DIR}
+      GG_WEB_HOSTNAMES: ${GG_WEB_HOSTNAMES:-}
+      GG_CTL_TOR_IP: ${GG_CTL_TOR_IP}
+      GG_CTL_WEB_IP: ${GG_CTL_WEB_IP}
+      GG_TLS_CERT: ${GG_TLS_CERT:-}               # optional own certificate (paths inside the container)
+      GG_TLS_KEY: ${GG_TLS_KEY:-}
+    ports:
+      - "${GG_BIND_IP:?set it to the LAN address of this server}:${GG_WEB_PORT:-8097}:8080"
+    volumes:
+      - ${GG_CONFIG_DIR}:/config
+      - ${GG_BACKUP_DIR}:/backups
+      - ggctl:/run/ggctl
+      # Only with the whole-device gateway (docker-compose.gateway.example.yml): shows its state in the dashboard
+      # - gggw:/run/gggw:ro
+    read_only: true
+    tmpfs: [/tmp]
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    mem_limit: 192m
+    memswap_limit: 192m
+    pids_limit: 64
+    networks:
+      ghostgate-web: {}
+      ghostgate-ctl: { ipv4_address: "${GG_CTL_WEB_IP}" }
+    logging: { driver: json-file, options: { max-size: "1m", max-file: "2" } }
+
+volumes:
+  ggctl:                # RAM-only, holds Tor's control socket + cookie; shared by the two containers
+    driver: local
+    driver_opts: { type: tmpfs, device: tmpfs, o: "uid=${GG_TOR_UID},gid=${GG_TOR_GID},mode=0750" }
+  # gggw: { name: ghostgate-gw-status, external: true }     # only with the whole-device gateway; start that one first
+
+networks:
+  ghostgate:            # Tor needs the internet (relays)
+    name: ghostgate
+  ghostgate-web:        # dashboard: published port only - NO outgoing traffic (no NAT: no internet, no LAN)
+    name: ghostgate-web
+    driver_opts:
+      com.docker.network.bridge.enable_ip_masquerade: "false"
+  ghostgate-ctl:        # internal only: no internet, no ports - just dashboard <-> Tor
+    name: ghostgate-ctl
+    internal: true
+    ipam:
+      config:
+        - subnet: ${GG_CTL_SUBNET}
