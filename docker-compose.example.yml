@@ -2,7 +2,7 @@
 services:
   ghostgate:            # Tor: SOCKS5 proxy for your LAN
     build: .
-    image: ghostgate:${GG_VERSION:-0.4.1}
+    image: ghostgate:${GG_VERSION:-0.5.0}
     container_name: ghostgate
     restart: unless-stopped
     environment:
@@ -35,7 +35,7 @@ services:
 
   ghostgate-web:        # dashboard (HTTPS) - Tor control via unix socket; SOCKS via ghostgate-ctl
     build: ./web
-    image: ghostgate-web:${GG_VERSION:-0.4.1}
+    image: ghostgate-web:${GG_VERSION:-0.5.0}
     container_name: ghostgate-web
     restart: unless-stopped
     depends_on: [ghostgate]
@@ -62,6 +62,8 @@ services:
       - ggctl:/run/ggctl
       # Only with the whole-device gateway (docker-compose.gateway.example.yml): shows its state in the dashboard
       # - gggw:/run/gggw:ro
+      # Only with the leak watch (docker-compose.watch.example.yml)
+      # - ggwatch:/run/ggwatch:ro
     read_only: true
     tmpfs: [/tmp]
     cap_drop: [ALL]
@@ -79,6 +81,7 @@ volumes:
     driver: local
     driver_opts: { type: tmpfs, device: tmpfs, o: "uid=${GG_TOR_UID},gid=${GG_TOR_GID},mode=0750" }
   # gggw: { name: ghostgate-gw-status, external: true }     # only with the whole-device gateway; start that one first
+  # ggwatch: { name: ghostgate-watch-status, external: true }  # only with the leak watch; start that one first
 
 networks:
   ghostgate:            # Tor needs the internet (relays)

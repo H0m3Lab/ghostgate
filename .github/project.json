@@ -7,6 +7,7 @@
   "features": [
     "SOCKS5 proxy for the computers you choose, closed for everyone else",
     "Optional whole-device gateway: Tor or no internet",
+    "Optional leak watch: your router counts what went past Tor (OPNsense)",
     "HTTPS dashboard with status, settings, backups and tests",
     "Windows launcher for a separate Chrome profile",
     "Exit countries and excluded exits"

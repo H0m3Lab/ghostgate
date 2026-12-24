@@ -157,9 +157,13 @@ health() {
     print $s "AUTHENTICATE\r\nGETINFO status/bootstrap-phase\r\nQUIT\r\n"; while (<$s>) { print }' "$CTL/control.sock" 2>/dev/null |
     sed -n 's/.*PROGRESS=\([0-9]\{1,3\}\).*/\1/p' | head -1) || true
   [ -n "$boot" ] && tor=true
-  printf '{"t": %s, "version": "%s", "rules_ok": %s, "why": "%s", "tor": %s, "bootstrap": %s, "address": "%s"}\n' \
+  # how much came from the computers (all together, numbers only): the leak watch needs to know whether the gateway is in use
+  local n web dns; n=$(nft list chain inet ghostgate input 2>/dev/null || true)
+  web=$(sed -n "s/.* tcp dport $TRANS counter packets \([0-9]*\) .*/\1/p" <<<"$n" | head -1)
+  dns=$(sed -n "s/.* udp dport $DNS counter packets \([0-9]*\) .*/\1/p" <<<"$n" | head -1)
+  printf '{"t": %s, "version": "%s", "rules_ok": %s, "why": "%s", "tor": %s, "bootstrap": %s, "address": "%s", "web_packets": %s, "dns_packets": %s}\n' \
     "$(date +%s)" "$(cat /etc/ghostgate-version)" "$rules_ok" "$why" "$tor" "${boot:-0}" \
-    "$(ip_of "$IF")" > "$STATUS/.new" && chmod 644 "$STATUS/.new" && mv "$STATUS/.new" "$STATUS/status.json"
+    "$(ip_of "$IF")" "${web:-null}" "${dns:-null}" > "$STATUS/.new" && chmod 644 "$STATUS/.new" && mv "$STATUS/.new" "$STATUS/status.json"
   [ $rules_ok = true ] && [ $tor = true ]
 }
 ip_of() { awk '/32 host LOCAL/ { print f } { f = $2 }' /proc/net/fib_trie | grep -v '^127\.' | sort -u | head -1; }

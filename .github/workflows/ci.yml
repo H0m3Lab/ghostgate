@@ -32,12 +32,15 @@ jobs:
       - name: Ruff (errors only)
         run: pipx run ruff==0.8.4 check --select E9,F63,F7,F82 --target-version py313 .
       - name: Unit tests (no Tor, no network)
-        run: python -m unittest discover -s tests -p unit_test.py
+        run: |
+          python -m unittest discover -s tests -p unit_test.py
+          python -m unittest discover -s tests -p watch_test.py
       - name: Compose files are valid
         run: |
           cp .env.example .env
           docker compose -f docker-compose.example.yml config --quiet
           docker compose -f docker-compose.gateway.example.yml config --quiet
+          docker compose -f docker-compose.watch.example.yml config --quiet
 
   docker:
     name: Docker build
@@ -51,6 +54,7 @@ jobs:
       - run: docker build -t ghostgate:ci .
       - run: docker build -t ghostgate-web:ci web
       - run: docker build -t ghostgate-gateway:ci gateway
+      - run: docker build -t ghostgate-watch:ci watch
 
   secrets:
     name: Secret scan

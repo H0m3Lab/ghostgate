@@ -7,7 +7,7 @@ name: ghostgate-gateway
 services:
   ghostgate-gateway:
     build: { context: ./gateway }
-    image: ghostgate-gateway:${GG_VERSION:-0.4.1}
+    image: ghostgate-gateway:${GG_VERSION:-0.5.0}
     container_name: ghostgate-gateway
     restart: unless-stopped
     environment:

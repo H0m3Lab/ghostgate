@@ -22,6 +22,8 @@ whole computer.
   differs.
 - Container `ghostgate-gateway` (`gateway/`, optional, own compose file): own address on a macvlan network, own Tor, own
   nftables rules, never forwards. It writes `status.json` to a RAM volume that the dashboard reads.
+- Container `ghostgate-watch` (`watch/`, optional, own compose file): reads one rule counter from the router and writes `status.json`
+  to a RAM volume for the dashboard. It has no way to change the router and must never say OK without a valid reading.
 - `web/static/GhostGate-Device.ps1`: switches one Windows computer to the gateway and back.
 - `web/static/GhostGate-Chrome.ps1`: the Windows launcher, downloaded from the dashboard with the server filled in.
 
@@ -35,6 +37,7 @@ whole computer.
 
 ```
 Dockerfile, entrypoint.sh, gg   the Tor container and its helper command
+watch/                          the optional leak watch
 web/                            the dashboard: app.py, static files, VERSION
 update.sh, rollback.sh          update and go back, on the server
 verify.sh, tools/               checks run after an update or rollback
@@ -46,6 +49,7 @@ tests/                          unit, HTTP, stack and Windows tests
 | Task | Command |
 |---|---|
 | Unit tests (no Tor needed) | `python -m unittest discover -s tests -p unit_test.py` |
+| Leak watch tests (needs openssl) | `python -m unittest discover -s tests -p watch_test.py` |
 | HTTP tests (test instance only) | `python3 tests/http_test.py <host:port> <test-passphrase>` |
 | Stack tests (disposable instance only) | `tests/stack_test.sh <config-dir> <backup-dir> <lan-host> <test-passphrase>` |
 | Gateway tests (disposable server only) | `tests/gateway/run.sh`, `tests/gateway/faults.sh` |
@@ -84,4 +88,5 @@ dashboard's saved settings count, not the `.env` values for them.
 
 ## Releases
 
-Semantic versioning. The version is in `web/VERSION`, `Dockerfile`, `gateway/Dockerfile`, `.env.example` and `docker-compose.example.yml`.
+Semantic versioning. The version is in `web/VERSION`, `Dockerfile`, `gateway/Dockerfile`, `watch/Dockerfile`, `.env.example` and the
+`docker-compose.*example.yml` files.

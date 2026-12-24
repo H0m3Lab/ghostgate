@@ -192,6 +192,7 @@ async function loadStatus() {
       el("div", {}, el("b", {}, el("span", { class: "sr marktxt" }, MARKTXT[c.state] + ": "), c.title), el("span", {}, c.text))));
   }
   drawDevice(j.device);
+  drawWatch(j.watch);
   drawStay(j.session);
   const about = $("#aboutlist"); about.replaceChildren();
   for (const id of ["failclosed", "enforcement"]) {
@@ -215,15 +216,32 @@ async function loadStatus() {
   $("#updated").textContent = `Updated ${clock()}.`;
 }
 // The optional whole-device gateway: its own checks, apart from the proxy's. Hidden when it is not installed.
+function checkBox(c) {
+  return el("div", { class: "check " + c.state }, el("div", { class: "dot", "aria-hidden": "true" }, MARK[c.state] || "i"),
+    el("div", {}, el("b", {}, el("span", { class: "sr marktxt" }, MARKTXT[c.state] ? MARKTXT[c.state] + ": " : ""), c.title), el("span", {}, c.text)));
+}
 function drawDevice(d) {
   $("#devicecard").hidden = !d || !d.checks.length;
   $("#devicetool").hidden = !d;
   if (!d) return;
-  $("#devchecks").replaceChildren(...d.checks.map((c) =>
-    el("div", { class: "check " + c.state }, el("div", { class: "dot", "aria-hidden": "true" }, MARK[c.state] || "i"),
-      el("div", {}, el("b", {}, el("span", { class: "sr marktxt" }, MARKTXT[c.state] ? MARKTXT[c.state] + ": " : ""), c.title), el("span", {}, c.text)))));
+  $("#devchecks").replaceChildren(...d.checks.map(checkBox));
   $("#devaddr").textContent = d.address ? `Gateway and DNS address for your computers: ${d.address}` : "";
 }
+// The optional leak watch. Only drawn again when something changed, so a screen reader doesn't repeat it every few seconds.
+let watchShown = "", watchId = 0;
+function drawWatch(w) {
+  $("#watchcard").hidden = !w;
+  if (!w) return;
+  watchId = w.unseen;
+  $("#watchseen").hidden = !w.unseen;
+  const now = JSON.stringify(w.checks);
+  if (now === watchShown) return;
+  watchShown = now;
+  $("#watchchecks").replaceChildren(...w.checks.map(checkBox));
+}
+$("#watchseen").addEventListener("click", () => busy($("#watchseen"), async () => {
+  try { drawWatch((await api("/api/watch-seen", { id: watchId })).watch); } catch (e) { /* the next refresh shows the real state */ }
+}));
 // Shortly before the sign-in ends for lack of activity: a line with a button. The time comes from the server.
 function drawStay(s) {
   const show = !!s && s.left < 600;

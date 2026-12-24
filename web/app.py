@@ -1073,6 +1073,75 @@ def device_status(now=None):
     return {"address": addr, "checks": [dict(zip(("id", "state", "title", "text"), x)) for x in c]}
 
 
+# ---------------------------------------------------- leak watch (optional third container, watch/watch.py)
+WATCH_F = env("GG_WATCH_STATUS", "/run/ggwatch/status.json")
+WATCH_STALE = 180
+WATCH_WHY = {
+    "router_unreachable": "The router does not answer.",
+    "router_certificate": "The router's certificate is not the expected one.",
+    "router_answer": "The router's answer could not be read.",
+    "key_refused": "The router refuses the key.",
+    "rule_missing": "The counting rule is not on the router.",
+    "rule_twice": "The counting rule is on the router twice.",
+    "rule_changed": "The counting rule on the router was changed.",
+    "rule_order": "Another router rule takes the traffic before the counting rule.",
+}
+
+
+def _when(t):
+    return time.strftime("%Y-%m-%d %H:%M", time.localtime(t))
+
+
+# Safety: an old, damaged or missing report, and any state this version does not know, is "can't tell", never OK. An event stays
+# until somebody pressed "Seen" for it, also while there is no current report. Proven: unit_test.py class LeakWatch
+def watch_status(now=None, seen=None):
+    """Did the watched computer send anything past Tor? As checks - or None when the watch is not installed."""
+    now = now or time.time()
+    if not os.path.isdir(os.path.dirname(WATCH_F)):
+        return None
+    try:
+        with open(WATCH_F, encoding="utf-8") as f:
+            r = json.loads(f.read(65536))
+        t, state, code = float(r["t"]), str(r["state"]), str(r["code"])
+        since = float(r["since"]) if r["since"] else None
+        gap = [float(x) for x in r["gap"]] if r["gap"] and None not in r["gap"] else None
+        events = [{"id": int(e["id"]), "kind": str(e["kind"]), "start": float(e["start"]), "end": float(e["end"]),
+                   "packets": int(e.get("packets", 0))} for e in r["events"]]
+        dns = r["dns_quiet"] is True
+    except (OSError, ValueError, KeyError, TypeError):
+        t, state, code, since, gap, events, dns = 0, "unknown", "", None, None, [], False
+    if seen is None:
+        try:
+            seen = int(load_state().get("watch_seen", 0))
+        except (ValueError, TypeError):
+            seen = 0
+    checks = []
+    for e in [e for e in events if e["id"] > seen][-5:]:
+        span = f"Between {_when(e['start'])} and {_when(e['end'])}"
+        if e["kind"] == "off":
+            checks.append(("warn", "Normal connection used", f"{span} this computer used the internet without the gateway. GhostGate "
+                           "looks switched off there."))
+        else:
+            checks.append(("fail", "Traffic past Tor", f"{span}, {e['packets']} packets went to the internet past Tor. If you switched "
+                           "GhostGate off on that computer at that time, this is expected."))
+    lost = f" Not watched: {_when(gap[0])} to {_when(gap[1])}, because the router started counting again." if gap else ""
+    if not -5 <= now - t <= WATCH_STALE:
+        checks.append(("unknown", "Leak watch", "Can't tell: no current numbers. Is the ghostgate-watch container running?"))
+    elif state == "ok" and since:
+        checks.append(("ok", "Leak watch", (f"Nothing else went past Tor through the router since {_when(since)}." if events else
+                                             f"Nothing went past Tor through the router since {_when(since)}.") + lost))
+    elif state == "quiet" and since:
+        checks.append(("info", "Leak watch", "The computer is not using the gateway right now, and the router sees no internet "
+                       f"traffic from it. Watching since {_when(since)}." + lost))
+    else:
+        checks.append(("unknown", "Leak watch", "Can't tell. " + WATCH_WHY.get(code, "The report could not be read.")))
+    if dns:
+        checks.append(("warn", "Name lookups", "The computer uses the gateway, but it has not asked it for a name in the last hour. Check "
+                       "its DNS server: GhostGate-Device.ps1 -Status"))
+    new = max([e["id"] for e in events if e["id"] > seen], default=0)
+    return {"checks": [dict(zip(("state", "title", "text"), c)) for c in checks], "unseen": new}
+
+
 # ------------------------------------------------------- exit test over Tor
 def _recvn(s, n):
     b = b""
@@ -1982,7 +2051,7 @@ class Handler(BaseHTTPRequestHandler):
             st = build_status(s)
             st.update({"version": VERSION, "service_uptime": int(time.time() - STARTED), "recovery": RECOVERY,
                        "proxy": {"ip": BIND_IP, "port": SOCKS_PORT}, "last_test": load_state().get("last_test"),
-                       "settings": s, "cert_fingerprint": TLS_FP, "cert_warning": TLS_WARN, "device": device_status(),
+                       "settings": s, "cert_fingerprint": TLS_FP, "cert_warning": TLS_WARN, "device": device_status(), "watch": watch_status(),
                        "session": session_left(hashlib.sha256(self.token().encode()).hexdigest())})
             return self.send(200, st)
         if u.path == "/api/events":
@@ -2136,6 +2205,15 @@ class Handler(BaseHTTPRequestHandler):
                 self.lockout_guard(new)
                 saved, warning = apply_settings(new, "dashboard")
                 return self.send(200, {"settings": saved, "warning": warning})
+        if u.path == "/api/watch-seen":                 # up to this event; a newer one still shows
+            try:
+                n = int(data.get("id"))
+            except (ValueError, TypeError):
+                raise GGError("Which event?")
+            if n < 1 or n > (watch_status(seen=0) or {}).get("unseen", 0):
+                raise GGError("Which event?")
+            update_state(watch_seen=n)
+            return self.send(200, {"watch": watch_status()})
         if u.path == "/api/test-exit":
             return self.send(200, exit_test())
         if u.path == "/api/newnym":

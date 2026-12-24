@@ -1,0 +1,41 @@
+# GhostGate leak watch (optional, for the whole-device gateway): asks your router whether anything went past Tor.
+# Copy to docker-compose.watch.yml, fill in the GG_WATCH_ values in .env, then:
+#   docker compose -f docker-compose.watch.yml up -d --build
+# It reads counters. It changes nothing on the router and blocks nothing.
+name: ghostgate-watch
+services:
+  ghostgate-watch:
+    build: { context: ./watch }
+    image: ghostgate-watch:${GG_VERSION:-0.5.0}
+    container_name: ghostgate-watch
+    restart: unless-stopped
+    environment:
+      TZ: ${TZ:-UTC}
+      GG_WATCH_ROUTER: ${GG_WATCH_ROUTER}
+      GG_WATCH_ADDRESS: ${GG_WATCH_ADDRESS}
+      GG_WATCH_RULE: ${GG_WATCH_RULE}
+      GG_WATCH_HOME_ALIAS: ${GG_WATCH_HOME_ALIAS}
+    volumes:
+      - ${GG_WATCH_KEY_DIR}:/secrets:ro       # the router key: a file, so it is not visible in "docker inspect"
+      - ${GG_WATCH_DATA_DIR}:/data
+      - gggw:/run/gggw:ro                         # is the gateway in use?
+      - ggwatch:/run/ggwatch                      # result for the dashboard (RAM only)
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    mem_limit: 64m
+    memswap_limit: 64m
+    pids_limit: 16
+    networks: [ghostgate-watch]
+    logging: { driver: json-file, options: { max-size: "1m", max-file: "2" } }
+
+volumes:
+  gggw: { name: ghostgate-gw-status, external: true }        # made by the gateway: start that one first
+  ggwatch:
+    name: ghostgate-watch-status
+    driver: local
+    driver_opts: { type: tmpfs, device: tmpfs, o: "uid=1000,gid=1000,mode=0755,size=1m" }
+
+networks:
+  ghostgate-watch:      # its own network; it only needs to reach the router
+    name: ghostgate-watch

@@ -752,6 +752,49 @@ class Sessions(Base):
         self.assertEqual(os.stat(self.m.SESSIONS_F).st_mode & 0o777, 0o600)
 
 
+class LeakWatch(Base):
+    LEAK = {"id": 3, "kind": "leak", "start": 1000, "end": 1060, "packets": 12}
+
+    def report(self, seen=0, **kw):
+        self.m.WATCH_F = tempfile.mkdtemp() + "/status.json"
+        r = {"t": time.time(), "state": "ok", "code": "", "since": time.time() - 9000, "last": 1, "gap": None, "dns_quiet": False, "events": []}
+        r.update(kw)
+        open(self.m.WATCH_F, "w").write(json.dumps(r))
+        o = self.m.watch_status(seen=seen)
+        return o, [c["state"] for c in o["checks"]]
+
+    def test_not_installed(self):
+        self.m.WATCH_F = "/nonexistent/x/status.json"
+        self.assertIsNone(self.m.watch_status())
+
+    def test_never_ok_without_a_good_report(self):
+        for kw in ({"t": time.time() - 181}, {"t": time.time() + 600}, {"t": "x"}, {"state": "unknown", "code": "rule_missing"}, {"state": "fine"},
+                   {"since": None}, {"events": 5}, {"events": [{}]}, {"code": None, "state": None}, {"state": "quiet"}):
+            self.assertNotIn("ok", self.report(**kw)[1], kw)
+        self.m.WATCH_F = tempfile.mkdtemp() + "/status.json"
+        self.assertEqual([c["state"] for c in self.m.watch_status(seen=0)["checks"]], ["unknown"])
+
+    def test_leak_stays_until_seen(self):
+        o, st = self.report(events=[self.LEAK])
+        self.assertEqual((st, o["unseen"]), (["fail", "ok"], 3))
+        self.assertIn("12 packets", o["checks"][0]["text"])
+        self.assertEqual(self.report(seen=3, events=[self.LEAK])[1], ["ok"])
+        self.assertEqual(self.report(seen=3, events=[self.LEAK, {**self.LEAK, "id": 4}])[1], ["fail", "ok"])
+
+    def test_leak_is_shown_also_without_current_numbers(self):
+        self.assertEqual(self.report(events=[self.LEAK], t=time.time() - 9999)[1], ["fail", "unknown"])
+        self.assertEqual(self.report(events=[self.LEAK], state="unknown", code="router_unreachable")[1], ["fail", "unknown"])
+
+    def test_text_says_only_what_was_measured(self):
+        t = self.report()[0]["checks"][0]["text"]
+        self.assertIn("through the router since", t)
+        self.assertIn("Not watched", self.report(gap=[1000, 1060])[0]["checks"][0]["text"])
+
+    def test_text_from_outside_is_never_shown(self):
+        o = self.report(state="unknown", code="<b>evil</b>", events=[{**self.LEAK, "kind": "<i>x</i>"}])[0]
+        self.assertNotIn("<", json.dumps(o))
+
+
 class Certificate(Base):
     def warning(self, names):
         text = "notAfter=x\nX509v3 Subject Alternative Name: \n    " + names

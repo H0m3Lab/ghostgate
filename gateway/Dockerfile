@@ -2,7 +2,7 @@
 ARG BASE=debian:trixie-slim
 FROM ${BASE}
 ARG BASE
-ARG VERSION=0.4.1
+ARG VERSION=0.5.0
 LABEL org.opencontainers.image.title="GhostGate gateway" org.opencontainers.image.version="${VERSION}" io.h0m3lab.app="ghostgate" io.h0m3lab.base="${BASE}"
 RUN apt-get update \
  && apt-get install -y --no-install-recommends tor nftables ca-certificates \

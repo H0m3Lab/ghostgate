@@ -15,7 +15,7 @@ before relying on it.
 
 - [Threat model](#threat-model) · [Not tested yet](#what-has-not-been-tested) · [What green means](#what-the-green-status-means---and-does-not)
 - [Install](#install) · [First sign-in](#first-sign-in-and-the-certificate) · [Chrome](#chrome-windows)
-- [Whole-device gateway](#whole-device-gateway-optional)
+- [Whole-device gateway](#whole-device-gateway-optional) · [Leak watch](#leak-watch-optional-opnsense)
 - [DNS](#dns) · [Settings](#settings-and-access) · [Backups](#backups) · [Update and rollback](#update-and-rollback)
 - [Troubleshooting](#troubleshooting) · [Uninstall](#uninstall) · [How it is built](#how-it-is-built)
 
@@ -53,6 +53,7 @@ Not tested yet, so please report what you find:
 - The gateway's refusal to start on a real ipvlan network (tested only with a wrong hardware address).
 - Long use of the whole-device gateway by several computers at once.
 - The gateway with Linux, macOS or phones as clients.
+- The leak watch with more than one router, or with a router other than OPNsense.
 
 **Known issue:** after hours without use the status can say "NOT ready" because Tor's test circuit fails with error 551.
 The cause is not known.
@@ -334,6 +335,45 @@ docker compose -f docker-compose.gateway.yml build --pull --no-cache && docker c
 Computers that use it have no internet for about half a minute. `update.sh` and `rollback.sh` cover the proxy and
 dashboard only. Its Tor folder needs no backup; an empty one is filled again. **Tests** (disposable server only):
 `tests/gateway/run.sh` and `faults.sh`.
+
+## Leak watch (optional, OPNsense)
+
+Shows on the dashboard whether a computer on the [whole-device gateway](#whole-device-gateway-optional) sent anything past Tor.
+Traffic to the gateway stays inside your home network, so whatever the **router** sees going from that computer to the internet
+did not go through Tor. One router rule counts it, and a small container reads that counter once a minute. It blocks nothing,
+changes nothing on the router, and sends no alerts.
+
+**It can't see:**
+- name lookups sent straight to a DNS server inside your home (they never pass the router);
+- IPv6, a second network card, Wi-Fi with another address, or a phone hotspot;
+- which sites were visited. That is on purpose: only times and a packet count of leaks are kept, for 90 days.
+
+A leak while the router reloads its rules can be missed. The dashboard then shows the time that was not watched. If you switch
+GhostGate off on the computer, its normal use shows as "Normal connection used", or as a leak in the first 10 minutes.
+
+**Set it up** (OPNsense only for now; the router's reader is one class in `watch/watch.py`, others are welcome):
+1. Give the computer a fixed address. Under *Firewall > Aliases*, have an alias with **all** your home networks
+   (for example `HOME_NETS` with the three private IPv4 ranges).
+2. Under *Firewall > Rules*, on your home network's interface, copy the rule that allows your computers to the internet. Place the
+   copy **directly above** it, with source = the computer's address (one host) and destination = the alias with **invert** on.
+   Leave everything else as it was, and logging off. The computer must not be in an alias that an earlier rule uses.
+3. Find its ID: in *Firewall > Diagnostics > Statistics*, tab *rules*, it is the `label` of that rule.
+4. Under *System > Access > Users*, add a user without shell, with only the privilege **Diagnostics: Firewall statistics**, and make
+   an API key. That privilege reads counters and rule texts; it can't change anything.
+5. On the server:
+   ```bash
+   mkdir -p watch-key data/watch
+   cp ~/apikey.txt watch-key/router-key.txt     # the downloaded file: a key= and a secret= line
+   cp ~/router-ca.pem watch-key/router-ca.pem   # the CA of the router's web page, or its own certificate
+   chown -R 1000:1000 watch-key data/watch; chmod 700 watch-key data/watch; chmod 600 watch-key/*
+   cp docker-compose.watch.example.yml docker-compose.watch.yml   # then fill in GG_WATCH_ in .env
+   docker compose -f docker-compose.watch.yml up -d --build
+   ```
+   Then remove the `#` before the two `ggwatch` lines in `docker-compose.yml` and run `docker compose up -d`.
+6. **Prove that it counts:** switch GhostGate off on the computer (`-Off`), open a website, and wait two minutes. The dashboard
+   must show it. Switch GhostGate on again.
+
+"Can't tell" means just that: the router did not answer, or the rule is gone, was changed or stands in the wrong place.
 
 ## Update and rollback
 

@@ -2,6 +2,12 @@
 
 ## [Unreleased]
 
+### Added
+
+- Optional [leak watch](README.md#leak-watch-optional-opnsense): a small container asks an OPNsense router once a minute whether a
+  computer on the whole-device gateway sent anything to the internet past Tor, and the dashboard shows it. Counts only, no alerts.
+- The gateway's status report has the number of packets it got from its computers (all together).
+
 ## 0.4.1 - 2026-12-24 - first public release (experimental)
 
 ### Security
