@@ -259,3 +259,22 @@ before stays after `-Off`; wrong `-LanRoutes` refused; an `-Off` that can't fini
 file owned by normal users or with a wrong value is refused; a settings folder that is a link is refused.
 Also: a VPN-style second connection (two half routes) is refused; a settings folder made by a normal user with full rights ends up
 writable for administrators only. `-Phase two` was run again; `-Phase idle` and a restart were not.
+
+## 0.5.0 - gateway off: traffic must stop (VM test - not physical hardware validation)
+
+2026-12-24. Found in real use on a physical Windows 10 PC with the 0.4.0 script: while the gateway was stopped for 2 minutes, Windows went
+back to the router after less than 25 seconds and 22 packets left past Tor. The older "gateway stopped" check looked only once and missed it.
+
+Windows 11 VM, real gateway container, gateway stopped for about 60 s, `device-stop-test.ps1`, packets captured at the VM's network port:
+
+| Case | Packets to the gateway | Past the gateway |
+|---|---|---|
+| Script 0.4.0, fixed address | 229 | **549** (the test says FAIL) |
+| 0.5.0 `-On` over it, fixed address | 369 | 0 |
+| Network cable out and in, gateway off | 108 | 0 |
+| Windows restarted, gateway off | 123 | 0 |
+| Automatic address (DHCP), renewed | 592 | 0 |
+| Final script, fixed address | 368 | 0 |
+
+Also PASS: repair while the gateway was already off; a saved hardware address that is empty, zero or damaged is not used and `-Status` says what to
+do; `-Off` leaves nothing behind; `device-test.ps1` (before, on, off) and `device-edge-test.ps1 -Phase one`. Not tested: Wi-Fi, sleep, a replaced network card.

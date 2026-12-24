@@ -2,6 +2,15 @@
 
 ## [Unreleased]
 
+### Security
+
+- **Windows computers on the whole-device gateway went past Tor while the gateway was off** (0.4.0 and 0.4.1). About 10 seconds
+  after the gateway stops answering, Windows marks its routes as dead and uses the router's normal route, which was still there.
+  This happened in real use during a planned stop, and also applies while the gateway is being updated or restarted.
+  `GhostGate-Device.ps1` now makes Windows remember the gateway's hardware address for good, so traffic stops instead. **If you use the
+  gateway: download the script again and run it with `-On` on each computer.** `-Status` now checks this; if it still says FAIL,
+  run `-Off` and then `-On`. Until then, disconnect the computer before you stop or update the gateway.
+
 ### Added
 
 - Optional [leak watch](README.md#leak-watch-optional-opnsense): a small container asks an OPNsense router once a minute whether a

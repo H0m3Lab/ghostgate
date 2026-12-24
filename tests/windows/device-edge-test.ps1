@@ -78,3 +78,15 @@ $can = @(foreach ($x in $pd, $F) { (Get-Acl $x).GetAccessRules($true, $true, [Se
 T 'folder made by a normal user: afterwards only administrators can write' ((Test-Path $F) -and $can.Count -eq 0) "$($can.Count) other writers"
 $r = Run -Off; T 'and off works' ("$r" -match 'exit=0' -and (Ours) -eq 0)
 $r = Run -On -Gateway $Gateway -LanRoutes 010.77.5.0/24; T 'address with a leading zero refused' ("$r" -match 'exit=1' -and (Ours) -eq 0)
+# ---- 0.5.0: computers switched on by 0.4.x have no kept hardware address
+Run -Off | Out-Null; Run -On -Gateway $Gateway | Out-Null; $good = Get-Content $F -Raw
+function Pins { @(foreach ($store in 'ActiveStore', 'PersistentStore') { Get-NetNeighbor -IPAddress $Gateway -PolicyStore $store -EA 0 | Where-Object State -eq 'Permanent' }).Count }
+function Unpin { foreach ($store in 'PersistentStore', 'ActiveStore') { Get-NetNeighbor -IPAddress $Gateway -PolicyStore $store -EA 0 | Where-Object State -eq 'Permanent' | Remove-NetNeighbor -Confirm:$false } }
+T 'on: the hardware address is kept, now and after a restart' ((Pins) -eq 2)
+Unpin; $r = Run -Status; T 'without it -Status fails and says -On' ("$r" -match 'exit=1' -and "$r" -match 'administrator:\s+-On')
+Run -On | Out-Null; T '-On adds it again' ((Pins) -eq 2)
+foreach ($bad in '', '00-00-00-00-00-00', 'x') {
+    Unpin; $j = $good | ConvertFrom-Json; $j.mac = $bad; $j | ConvertTo-Json | Set-Content -Encoding UTF8 $F
+    $r = Run -On; T "saved hardware address '$bad': not used, says -Off, then -On" ((Pins) -eq 0 -and "$r" -match '-Off,\s+then\s+-On')
+}
+Run -Off | Out-Null; T 'off: nothing kept' ((Pins) -eq 0 -and (Ours) -eq 0 -and -not (Test-Path $F))

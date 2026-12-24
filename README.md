@@ -292,7 +292,12 @@ backup is made before every restore. A failed scheduled backup is retried every 
 A separate container with **its own address** on your home network and its own Tor. A computer that uses it as gateway and
 DNS server reaches the internet through Tor or not at all. It never forwards a packet: web connections end in Tor, names
 are answered by Tor, and everything else (UDP, QUIC, ping, IPv6, other devices through the gateway) is refused. So when
-Tor or the container is off, that computer has **no internet** - nothing falls back to the normal connection.
+Tor or the container is off, that computer has **no internet**. On Windows the script takes care of that. **Linux, macOS and phones don't
+have this protection from us, and it was not tested there:** if your router is also set as a gateway, they may use it when GhostGate is
+off, and then go past Tor. Remove the router's address there, so that the gateway is the only one.
+
+**Before 0.5.0 this was not true on Windows:** about 10 seconds after the gateway stopped, Windows went back to the router. Download
+the script again and run it with `-On`; `-Status` shows whether it is fixed.
 
 **What it does not do**
 - Devices on your own network, and names you keep at home with `-HomeDomain`, are reached directly, not through Tor.
@@ -326,7 +331,9 @@ powershell -ExecutionPolicy Bypass -File .\GhostGate-Device.ps1 -Off         # b
 ```
 It stays on after a restart. `-On` changes nothing when the address is not a GhostGate gateway, when the gateway does not
 answer, or when another connection is active. Keep the file: `-Off` is the way back when the gateway is gone. On other systems
-set gateway and DNS server to `GG_GW_IP` by hand and switch IPv6 off.
+set gateway and DNS server to `GG_GW_IP` by hand, as the only gateway, and switch IPv6 off.
+
+The computer remembers the gateway's hardware address (`GG_GW_MAC`). If you change that, run `-Off` and `-On` again on each computer.
 
 **Update** it whenever you update the proxy, so its Tor stays current (a plain `--build` would keep the old Tor):
 ```sh

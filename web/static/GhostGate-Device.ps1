@@ -10,7 +10,7 @@ GhostGate for a whole Windows computer (Windows PowerShell 5.1+, run as administ
 
 Good to know
 - It stays on after a restart. If the gateway is off, this computer has NO internet until the gateway is back or you
-  run -Off. -Off needs no network.
+  run -Off. -Off needs no network. (Before 0.5.0 Windows then used your router instead. -On again fixes that.)
 - Your home network (devices on the same network) is reached directly, NOT through Tor.
 - -HomeDomain: names in that domain keep being looked up at your home DNS server, not through Tor.
 - -LanRoutes 10.1.0.0/24,...: other home networks behind your normal router, reached directly.
@@ -33,7 +33,7 @@ $DefaultGateway = '__GG_DEVICE_GATEWAY__'      # filled in when downloaded from 
 $Dir = Join-Path $env:ProgramData 'GhostGate'
 $StateFile = Join-Path $Dir 'device.json'
 $Halves = '0.0.0.0/1', '128.0.0.0/1'           # together: every address. More exact than the normal default route, so a
-                                               # renewed router lease can't undo them and nothing falls back
+                                               # renewed router lease can't undo them
 $Mark = 'GhostGate whole-device'
 $Onion = '2gzyxa5ihm7nsggfxnu52rck2vv4rvmdlkiu3zzui5du4xyclen53wid.onion'     # the Tor Project's own site
 $script:Bad = 0
@@ -91,6 +91,31 @@ function Read-State {
 function Get-Mac([string]$ip, [int]$if) {
     try { (Get-NetNeighbor -IPAddress $ip -InterfaceIndex $if -ErrorAction Stop | Select-Object -First 1).LinkLayerAddress } catch { '' }
 }
+# Without this, Windows goes PAST the gateway when it is off: after about 10 seconds without an answer it marks routes through
+# it as dead and uses the router's normal default route, which is still there. A hardware address set by hand is never
+# looked up again, so it never counts as dead: traffic keeps going to the gateway, or nowhere. Kept after a restart.
+# Proven: tests/windows/device-stop-test.ps1
+function Test-Mac([string]$m) { $m -match '^([0-9A-Fa-f]{2}-){5}[0-9A-Fa-f]{2}$' -and $m -ne '00-00-00-00-00-00' }
+function Get-Pin($s, [int]$if) {
+    foreach ($store in 'ActiveStore', 'PersistentStore') {
+        $n = @(Get-NetNeighbor -IPAddress $s.gateway -InterfaceIndex $if -PolicyStore $store -ErrorAction SilentlyContinue |
+            Where-Object { $_.State -eq 'Permanent' -and $_.LinkLayerAddress -eq $s.mac })
+        if (-not $n) { return $false }
+    }
+    return $true
+}
+function Remove-Pin($s) {
+    foreach ($store in 'PersistentStore', 'ActiveStore') {
+        Get-NetNeighbor -IPAddress $s.gateway -PolicyStore $store -ErrorAction SilentlyContinue | Where-Object { $_.State -eq 'Permanent' } |
+            Remove-NetNeighbor -Confirm:$false -ErrorAction SilentlyContinue
+    }
+}
+function Set-Pin($s, [int]$if) {
+    Get-NetNeighbor -IPAddress $s.gateway -InterfaceIndex $if -ErrorAction SilentlyContinue | Remove-NetNeighbor -Confirm:$false -ErrorAction SilentlyContinue
+    netsh.exe interface ipv4 delete neighbors $if $s.gateway | Out-Null
+    netsh.exe interface ipv4 add neighbors $if $s.gateway $s.mac store=persistent | Out-Null
+    if (-not (Get-Pin $s $if)) { throw "Windows did not keep the gateway's hardware address" }
+}
 # Static DNS servers of a connection. Empty = they come from the router (DHCP) and must go back to that, not to a copy.
 function Get-StaticDns([string]$guid, [string]$stack = 'Tcpip') {
     $v = (Get-ItemProperty "HKLM:\SYSTEM\CurrentControlSet\Services\$stack\Parameters\Interfaces\$guid" -ErrorAction SilentlyContinue).NameServer
@@ -130,6 +155,7 @@ function Remove-Ours($s) {
     }
     Get-DnsClientNrptRule -ErrorAction SilentlyContinue | Where-Object { $_.Comment -eq $Mark } |
         ForEach-Object { Remove-DnsClientNrptRule -Name $_.Name -Force }
+    Remove-Pin $s        # last: until the routes are gone it keeps traffic from going past the gateway
 }
 # What still points at the gateway after going back. Empty = the computer is really on its own settings again.
 function Get-Leftovers($s) {
@@ -143,6 +169,9 @@ function Get-Leftovers($s) {
         if (@($s.dns) -notcontains $s.gateway) { "DNS server of '$($d.InterfaceAlias)'" }
     }
     if (Get-DnsClientNrptRule -ErrorAction SilentlyContinue | Where-Object { $_.Comment -eq $Mark }) { 'rule for home names' }
+    foreach ($store in 'ActiveStore', 'PersistentStore') {
+        if (Get-NetNeighbor -IPAddress $s.gateway -PolicyStore $store -ErrorAction SilentlyContinue | Where-Object { $_.State -eq 'Permanent' }) { "fixed hardware address of the gateway ($store)" }
+    }
 }
 function Restore($s) {
     Remove-Ours $s
@@ -177,9 +206,8 @@ function Show-Status {
         $d = @((Get-DnsClientServerAddress -InterfaceIndex $a.ifIndex -AddressFamily IPv4).ServerAddresses)
         if ($d.Count -eq 1 -and $d[0] -eq $s.gateway) { Say 'PASS' 'Name lookups go to the gateway' } else { Say 'FAIL' "Name lookups go to: $($d -join ', ')" }
         if ((Get-NetAdapterBinding -Name $a.Name -ComponentID ms_tcpip6).Enabled) { Say 'FAIL' 'IPv6 is on: it does not go through the gateway' } else { Say 'PASS' 'IPv6 is off on this connection' }
-        ping.exe -n 1 -w 500 $s.gateway | Out-Null       # only so Windows looks up the hardware address again
-        $m = Get-Mac $s.gateway $a.ifIndex
-        if ($s.mac -and $m -and $m -ne $s.mac -and $m -ne '00-00-00-00-00-00') { Say 'FAIL' "Another device answers at the gateway's address (it was $($s.mac), now $m)" }
+        if (Get-Pin $s $a.ifIndex) { Say 'PASS' 'If the gateway is off, traffic stops: it does not go to your router instead' }
+        else { Say 'FAIL' "If the gateway is off, Windows would use your router and go past Tor. To fix this, run as administrator: $(if (Test-Mac $s.mac) { '-On' } else { '-Off, then -On' })" }
     }
     $o = @(Get-OtherWays $(if ($a) { $a.ifIndex } else { -1 }))
     if ($o) { Say 'FAIL' "Other active connections are NOT covered: $($o -join '; ')" } else { Say 'PASS' 'No other active connection' }
@@ -229,7 +257,17 @@ if ($Off) {
 }
 
 # ---- on
-if (Read-State) { Write-Host 'GhostGate is already ON here. Checking it (use -Off first to change something):'; Show-Status; exit [int]($script:Bad -gt 0) }
+$s = Read-State
+if ($s) {
+    Write-Host 'GhostGate is already ON here. Checking it (use -Off first to change something):'
+    # Switched on by a version before 0.5.0, or the address was lost: add it, without going past the gateway in between.
+    # Only the address saved at -On: whoever answers right now could be another device.
+    $a = Get-NetAdapter -IncludeHidden | Where-Object { $_.InterfaceGuid -eq $s.guid } | Select-Object -First 1
+    if ($a -and (Test-Mac $s.mac) -and -not (Get-Pin $s $a.ifIndex)) {
+        try { Set-Pin $s $a.ifIndex; Say 'INFO' "Windows now remembers the gateway's hardware address ($($s.mac)) for good." } catch { Say 'WARN' "$($_.Exception.Message)" }
+    }
+    Show-Status; exit [int]($script:Bad -gt 0)
+}
 if (-not (Test-V4 $Gateway)) { throw 'Which gateway? Add: -Gateway <address of your GhostGate gateway>' }
 $LanRoutes = @($LanRoutes -split ',' | ForEach-Object { $_.Trim() } | Where-Object { $_ })
 foreach ($p in $LanRoutes) { if (-not (Test-HomeNet $p)) { throw "-LanRoutes: '$p' is not a home network" } }
@@ -257,6 +295,7 @@ $LanRoutes = @($LanRoutes | Where-Object { -not (Get-NetRoute -DestinationPrefix
 $s = [pscustomobject]@{ version = 1; gateway = $Gateway; mac = (Get-Mac $Gateway $a.ifIndex); guid = $a.InterfaceGuid; name = $a.Name
     dns = @(Get-StaticDns $a.InterfaceGuid); dns6 = @(Get-StaticDns $a.InterfaceGuid 'Tcpip6'); ipv6 = [bool](Get-NetAdapterBinding -Name $a.Name -ComponentID ms_tcpip6).Enabled
     router = $def.NextHop; lanRoutes = @($LanRoutes); homeDomain = $HomeDomain; homeDns = $HomeDns; saved = (Get-Date -Format s) }
+if (-not (Test-Mac $s.mac)) { throw 'Nothing changed. Windows does not show the hardware address of the gateway. Try again.' }
 # Only administrators may change the saved settings: -Off, run as administrator, trusts them
 function Test-Link { [bool]((Get-Item -LiteralPath $Dir -Force).Attributes -band [IO.FileAttributes]::ReparsePoint) }
 New-Item -ItemType Directory -Force $Dir | Out-Null
@@ -278,6 +317,7 @@ $s | ConvertTo-Json | Set-Content -Encoding UTF8 $StateFile
 icacls.exe $StateFile /setowner '*S-1-5-32-544' | Out-Null      # so any administrator of this computer can switch it off
 try {
     Set-DnsClientServerAddress -InterfaceIndex $a.ifIndex -ServerAddresses $Gateway     # names first, then the routes
+    Set-Pin $s $a.ifIndex                                                               # before the routes that need it
     foreach ($p in $LanRoutes) { New-NetRoute -DestinationPrefix $p -InterfaceIndex $a.ifIndex -NextHop $s.router -RouteMetric 1 | Out-Null }
     foreach ($p in $Halves) { New-NetRoute -DestinationPrefix $p -InterfaceIndex $a.ifIndex -NextHop $Gateway -RouteMetric 1 | Out-Null }
     Disable-NetAdapterBinding -Name $a.Name -ComponentID ms_tcpip6
